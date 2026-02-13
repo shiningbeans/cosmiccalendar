@@ -1,0 +1,1293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+  <title>The Cosmic Calendar</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#1d1d1f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Cosmic Cal">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #F2F2F7; overflow-x: hidden; }
+    @supports (padding-top: env(safe-area-inset-top)) {
+      body { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+    }
+    #install-banner {
+      display: none; position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: #1d1d1f; color: #fff; padding: 12px 24px; border-radius: 12px;
+      font-family: -apple-system, sans-serif; font-size: 14px; font-weight: 500;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.3); z-index: 999; cursor: pointer;
+    }
+    #install-banner .dismiss {
+      background: none; border: none; color: #86868b; margin-left: 12px;
+      cursor: pointer; font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <div id="install-banner">
+    <span>Install Cosmic Calendar</span>
+    <button class="dismiss" id="install-dismiss">&times;</button>
+  </div>
+  <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+  <script type="text/babel">
+    const { useState, useMemo, useCallback, useEffect, useRef } = React;
+
+
+// ═══════════════════════════════════════════════════════════════
+// THE COSMIC CALENDAR — Apple Calendar Edition
+// Epoch: January 1, 1962 — First full year of the Cosmic Era
+// 6-day weeks (no Monday), 12 months × 30 days = 360 days
+// + Solista: 5–6 intercalary days (Dec 27–31 or 26–31)
+// Cosmic & Gregorian new years coincide on January 1.
+// ═══════════════════════════════════════════════════════════════
+
+const EPOCH_UTC = Date.UTC(1962, 0, 1); // January 1, 1962
+
+// Month names — original coinages blending roots across language families.
+const MONTH_NAMES = [
+  "Invero",    "Helmori",   "Degalis",   "Avirela",
+  "Semura",    "Estavar",   "Tilorum",   "Mesura",
+  "Rosani",    "Dorimas",   "Foliven",   "Rimova"
+];
+const MONTH_SHORT = [
+  "INV","HEL","DEG","AVI","SEM","EST",
+  "TIL","MES","ROS","DOR","FOL","RIM"
+];
+
+const MONTH_ETYM = [
+  { meaning: "deep winter",          roots: "It. inverno, winter",                      dates: "Jan 1 – Jan 30" },
+  { meaning: "ice-pearl forest",     roots: "Fin. helmi, pearl + Jpn. mori, forest",    dates: "Jan 31 – Mar 1" },
+  { meaning: "melt streams",         roots: "Fr. dégel, thaw + Skt. jala, water",       dates: "Mar 2 – Mar 31" },
+  { meaning: "bird-return",          roots: "Lat. avis, bird + -ela",                   dates: "Apr 1 – Apr 30" },
+  { meaning: "seedfield",            roots: "Lat. semen, seed + Jpn. ura, field",       dates: "May 1 – May 30" },
+  { meaning: "summer's arrival",     roots: "Lat. aestiva, summer + Hindi -āyā, come",  dates: "May 31 – Jun 29" },
+  { meaning: "linden bloom",         roots: "Lat. tilia, linden + -orum",               dates: "Jun 30 – Jul 29" },
+  { meaning: "harvest field",        roots: "Lat. messis, harvest + Jpn. ura, land",    dates: "Jul 30 – Aug 28" },
+  { meaning: "dewfall",              roots: "Lat. ros, dew + Hindi pani, water",        dates: "Aug 29 – Sep 27" },
+  { meaning: "golden turning",       roots: "Fr. doré, golden + Lith. -as, suffix",     dates: "Sep 28 – Oct 27" },
+  { meaning: "leaf-fall",            roots: "Lat. folium, leaf + OE -fen, fen",         dates: "Oct 28 – Nov 26" },
+  { meaning: "hoarfrost",            roots: "Fr. rime, frost + -ova",                   dates: "Nov 27 – Dec 26" },
+];
+
+const DAY_NAMES = ["A", "B", "C", "D", "E", "F"];
+const FULL_DAY_NAMES = ["Arden","Balvir","Caelor","Devra","Erdal","Flaris"];
+const DAY_NAMES_MED = ["A", "B", "C", "D", "E", "F"];
+
+const SOLISTA_NAME = "Solista";
+const MONTH_SHORT_SOLISTA = "SOL";
+const SOLISTA_DAY_NAMES = [
+  "Solstara", "Lunaven", "Terralis",
+  "Astroven", "Novaren", "Cosmara"
+];
+
+// ── Cosmic ↔ Gregorian conversion ────────────────────────────
+
+function isGregorianLeapYear(y) {
+  return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+}
+function isLongYear(Y) { return isGregorianLeapYear(1961 + Y); }
+function daysInCosmicYear(Y) { return isLongYear(Y) ? 366 : 365; }
+
+function totalDaysFromEpoch(gregDate) {
+  const utc = Date.UTC(gregDate.getFullYear(), gregDate.getMonth(), gregDate.getDate());
+  return Math.floor((utc - EPOCH_UTC) / 86400000);
+}
+
+function daysToCosmicDate(totalDays) {
+  if (totalDays < 0) return null;
+  let rem = totalDays, year = 1;
+  while (rem >= daysInCosmicYear(year)) { rem -= daysInCosmicYear(year); year++; }
+  if (rem < 360) return { year, month: Math.floor(rem/30)+1, day: (rem%30)+1, isHoliday: false };
+  return { year, month: 13, day: rem - 360 + 1, isHoliday: true };
+}
+
+function cosmicDateToDays(year, month, day) {
+  let total = 0;
+  for (let y = 1; y < year; y++) total += daysInCosmicYear(y);
+  return total + (month === 13 ? 360 + day - 1 : (month-1)*30 + day - 1);
+}
+
+function daysToGregorian(totalDays) { return new Date(EPOCH_UTC + totalDays * 86400000); }
+
+function formatGregorian(d) {
+  const m = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+  return `${m[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+}
+
+function formatGregShort(d) {
+  const m = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  return `${m[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+
+// ── Holiday engine ───────────────────────────────────────────
+
+function nthWeekday(gYear, gMonth, dow, n) {
+  const first = new Date(Date.UTC(gYear, gMonth - 1, 1)).getUTCDay();
+  let d = 1 + ((dow - first + 7) % 7);
+  d += (n - 1) * 7;
+  return d;
+}
+
+function lastWeekday(gYear, gMonth, dow) {
+  const last = new Date(Date.UTC(gYear, gMonth, 0)).getUTCDate();
+  const lastDow = new Date(Date.UTC(gYear, gMonth - 1, last)).getUTCDay();
+  return last - ((lastDow - dow + 7) % 7);
+}
+
+function computeEaster(Y) {
+  const a=Y%19, b=Math.floor(Y/100), c=Y%100;
+  const d=Math.floor(b/4), e=b%4, f=Math.floor((b+8)/25);
+  const g=Math.floor((b-f+1)/3), h=(19*a+b-d-g+15)%30;
+  const i=Math.floor(c/4), k=c%4;
+  const l=(32+2*e+2*i-h-k)%7;
+  const m=Math.floor((a+11*h+22*l)/451);
+  const month=Math.floor((h+l-7*m+114)/31);
+  const day=((h+l-7*m+114)%31)+1;
+  return { month, day };
+}
+
+function getEquinoxesAndSolstices(gY) {
+  return [
+    [3, 20, "Vernal Equinox", "astronomical"],
+    [6, 21, "Summer Solstice", "astronomical"],
+    [9, 22, "Autumnal Equinox", "astronomical"],
+    [12, 21, "Winter Solstice", "astronomical"],
+  ];
+}
+
+const RELIGIOUS_LOOKUP = {
+  2020: [[4,9,"Passover","jewish"],[5,24,"Eid al-Fitr","islamic"],[7,31,"Eid al-Adha","islamic"],[9,19,"Rosh Hashanah","jewish"],[9,28,"Yom Kippur","jewish"],[11,14,"Diwali","hindu"],[12,11,"Hanukkah","jewish"]],
+  2021: [[3,28,"Passover","jewish"],[5,13,"Eid al-Fitr","islamic"],[7,20,"Eid al-Adha","islamic"],[9,7,"Rosh Hashanah","jewish"],[9,16,"Yom Kippur","jewish"],[11,4,"Diwali","hindu"],[11,29,"Hanukkah","jewish"]],
+  2022: [[4,16,"Passover","jewish"],[5,2,"Eid al-Fitr","islamic"],[7,9,"Eid al-Adha","islamic"],[9,26,"Rosh Hashanah","jewish"],[10,5,"Yom Kippur","jewish"],[10,24,"Diwali","hindu"],[12,19,"Hanukkah","jewish"]],
+  2023: [[4,6,"Passover","jewish"],[4,21,"Eid al-Fitr","islamic"],[6,29,"Eid al-Adha","islamic"],[9,16,"Rosh Hashanah","jewish"],[9,25,"Yom Kippur","jewish"],[11,12,"Diwali","hindu"],[12,8,"Hanukkah","jewish"]],
+  2024: [[4,10,"Eid al-Fitr","islamic"],[4,23,"Passover","jewish"],[6,17,"Eid al-Adha","islamic"],[10,3,"Rosh Hashanah","jewish"],[10,12,"Yom Kippur","jewish"],[11,1,"Diwali","hindu"],[12,26,"Hanukkah","jewish"]],
+  2025: [[3,30,"Eid al-Fitr","islamic"],[4,13,"Passover","jewish"],[6,7,"Eid al-Adha","islamic"],[9,23,"Rosh Hashanah","jewish"],[10,2,"Yom Kippur","jewish"],[10,20,"Diwali","hindu"],[12,15,"Hanukkah","jewish"]],
+  2026: [[3,20,"Eid al-Fitr","islamic"],[4,2,"Passover","jewish"],[5,27,"Eid al-Adha","islamic"],[9,12,"Rosh Hashanah","jewish"],[9,21,"Yom Kippur","jewish"],[11,8,"Diwali","hindu"],[12,5,"Hanukkah","jewish"]],
+  2027: [[3,10,"Eid al-Fitr","islamic"],[4,22,"Passover","jewish"],[5,17,"Eid al-Adha","islamic"],[10,2,"Rosh Hashanah","jewish"],[10,11,"Yom Kippur","jewish"],[10,29,"Diwali","hindu"],[12,25,"Hanukkah","jewish"]],
+  2028: [[2,27,"Eid al-Fitr","islamic"],[4,11,"Passover","jewish"],[5,6,"Eid al-Adha","islamic"],[9,21,"Rosh Hashanah","jewish"],[9,30,"Yom Kippur","jewish"],[10,17,"Diwali","hindu"],[12,13,"Hanukkah","jewish"]],
+  2029: [[2,14,"Eid al-Fitr","islamic"],[3,31,"Passover","jewish"],[4,24,"Eid al-Adha","islamic"],[9,10,"Rosh Hashanah","jewish"],[9,19,"Yom Kippur","jewish"],[11,5,"Diwali","hindu"],[12,2,"Hanukkah","jewish"]],
+  2030: [[2,4,"Eid al-Fitr","islamic"],[4,13,"Eid al-Adha","islamic"],[4,18,"Passover","jewish"],[9,28,"Rosh Hashanah","jewish"],[10,7,"Yom Kippur","jewish"],[10,26,"Diwali","hindu"],[12,21,"Hanukkah","jewish"]],
+  2031: [[1,24,"Eid al-Fitr","islamic"],[4,2,"Eid al-Adha","islamic"],[4,8,"Passover","jewish"],[9,18,"Rosh Hashanah","jewish"],[9,27,"Yom Kippur","jewish"],[11,14,"Diwali","hindu"],[12,10,"Hanukkah","jewish"]],
+  2032: [[1,13,"Eid al-Fitr","islamic"],[3,22,"Eid al-Adha","islamic"],[4,26,"Passover","jewish"],[9,6,"Rosh Hashanah","jewish"],[9,15,"Yom Kippur","jewish"],[11,2,"Diwali","hindu"],[12,28,"Hanukkah","jewish"]],
+  2033: [[1,2,"Eid al-Fitr","islamic"],[3,12,"Eid al-Adha","islamic"],[4,14,"Passover","jewish"],[9,24,"Rosh Hashanah","jewish"],[10,3,"Yom Kippur","jewish"],[10,23,"Diwali","hindu"],[12,17,"Hanukkah","jewish"]],
+  2034: [[3,1,"Eid al-Adha","islamic"],[4,4,"Passover","jewish"],[9,14,"Rosh Hashanah","jewish"],[9,23,"Yom Kippur","jewish"],[11,10,"Diwali","hindu"],[12,7,"Hanukkah","jewish"],[12,22,"Eid al-Fitr","islamic"]],
+  2035: [[2,18,"Eid al-Adha","islamic"],[4,24,"Passover","jewish"],[10,4,"Rosh Hashanah","jewish"],[10,13,"Yom Kippur","jewish"],[10,30,"Diwali","hindu"],[11,26,"Hanukkah","jewish"],[12,11,"Eid al-Fitr","islamic"]],
+};
+
+const _holidayCache = {};
+
+function getHolidaysForGregYear(gY) {
+  if (_holidayCache[gY]) return _holidayCache[gY];
+  const h = {};
+  const add = (m, d, name, type) => {
+    const k = `${m}-${d}`;
+    if (!h[k]) h[k] = [];
+    h[k].push({ name, type });
+  };
+
+  add(1,1,"New Year's Day","federal");
+  add(6,19,"Juneteenth","federal");
+  add(7,4,"Independence Day","federal");
+  add(11,11,"Veterans Day","federal");
+  add(12,25,"Christmas Day","federal");
+  add(1, nthWeekday(gY,1,1,3), "MLK Jr. Day","federal");
+  add(2, nthWeekday(gY,2,1,3), "Presidents' Day","federal");
+  add(5, lastWeekday(gY,5,1), "Memorial Day","federal");
+  add(9, nthWeekday(gY,9,1,1), "Labor Day","federal");
+  add(10,nthWeekday(gY,10,1,2), "Columbus Day","federal");
+  add(11,nthWeekday(gY,11,4,4), "Thanksgiving","federal");
+
+  const e = computeEaster(gY);
+  add(e.month, e.day, "Easter Sunday","christian");
+  const gf = new Date(Date.UTC(gY, e.month-1, e.day-2));
+  add(gf.getUTCMonth()+1, gf.getUTCDate(), "Good Friday","christian");
+  const aw = new Date(Date.UTC(gY, e.month-1, e.day-46));
+  add(aw.getUTCMonth()+1, aw.getUTCDate(), "Ash Wednesday","christian");
+
+  for (const [m, d, name, type] of getEquinoxesAndSolstices(gY)) {
+    add(m, d, name, type);
+  }
+
+  const rl = RELIGIOUS_LOOKUP[gY];
+  if (rl) for (const [m, d, name, type] of rl) add(m, d, name, type);
+
+  _holidayCache[gY] = h;
+  return h;
+}
+
+function getGregHolidays(gYear, gMonth, gDay) {
+  const h = getHolidaysForGregYear(gYear);
+  return h[`${gMonth}-${gDay}`] || null;
+}
+
+function buildMonthHolidayMap(cosmicYear, cosmicMonth) {
+  const map = {};
+  const count = cosmicMonth === 13 ? (isLongYear(cosmicYear) ? 6 : 5) : 30;
+  for (let d = 1; d <= count; d++) {
+    const total = cosmicDateToDays(cosmicYear, cosmicMonth, d);
+    const g = daysToGregorian(total);
+    const gY = g.getUTCFullYear(), gM = g.getUTCMonth()+1, gD = g.getUTCDate();
+    const hols = getGregHolidays(gY, gM, gD);
+    if (hols) {
+      map[d] = hols.map(h => ({
+        ...h,
+        gregLabel: formatGregShort(g),
+        gregFull: formatGregorian(g),
+      }));
+    }
+  }
+  return map;
+}
+
+// ── Today ────────────────────────────────────────────────────
+
+const NOW = new Date();
+const TODAY_TOTAL = totalDaysFromEpoch(NOW);
+const TODAY = daysToCosmicDate(TODAY_TOTAL);
+
+// ── Color palettes ───────────────────────────────────────────
+
+const TYPE_COLORS = {
+  federal: "#FF3B30", christian: "#AF52DE", jewish: "#007AFF",
+  islamic: "#34C759", hindu: "#FF9500", astronomical: "#8E8E93",
+};
+
+const TYPE_BG = {
+  federal: "#FFF0F0", christian: "#F8F0FF", jewish: "#F0F5FF",
+  islamic: "#F0FFF5", hindu: "#FFF8F0", astronomical: "#F2F2F7",
+};
+
+const EVENT_COLORS = {
+  blue: "#007AFF", red: "#FF3B30", green: "#34C759",
+  purple: "#AF52DE", orange: "#FF9500", teal: "#5AC8FA",
+};
+const EVENT_COLOR_KEYS = Object.keys(EVENT_COLORS);
+
+const EVENT_BG = {
+  blue: "#F0F5FF", red: "#FFF0F0", green: "#F0FFF5",
+  purple: "#F8F0FF", orange: "#FFF8F0", teal: "#F0FAFF",
+};
+
+// ── Event utilities ──────────────────────────────────────────
+
+function createEventId() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function getEventsForDay(events, year, month, day) {
+  return events.filter(e => e.cosmicYear === year && e.cosmicMonth === month && e.cosmicDay === day);
+}
+
+const STORAGE_KEY = "cosmicCalendarEvents";
+
+// ── Component ────────────────────────────────────────────────
+
+function CosmicCalendar() {
+  // Core view state
+  const [viewYear, setViewYear] = useState(TODAY?.year || 1);
+  const [viewMonth, setViewMonth] = useState(TODAY?.month <= 12 ? TODAY.month : 13);
+  const [selectedDay, setSelectedDay] = useState(null);
+  const [showYearView, setShowYearView] = useState(false);
+  const [showEtymology, setShowEtymology] = useState(false);
+
+  // Event state
+  const [events, setEvents] = useState([]);
+  const [showEventForm, setShowEventForm] = useState(false);
+  const [editingEvent, setEditingEvent] = useState(null);
+  const [formTitle, setFormTitle] = useState("");
+  const [formTime, setFormTime] = useState("");
+  const [formDesc, setFormDesc] = useState("");
+  const [formColor, setFormColor] = useState("blue");
+
+  // Navigation state
+  const [showMonthPicker, setShowMonthPicker] = useState(false);
+  const [editingYear, setEditingYear] = useState(false);
+  const [yearInput, setYearInput] = useState("");
+  const [hoveredDay, setHoveredDay] = useState(null);
+  const [fadeKey, setFadeKey] = useState(0);
+
+  const titleInputRef = useRef(null);
+  const yearInputRef = useRef(null);
+  const monthPickerRef = useRef(null);
+
+  // ── localStorage persistence ─────────────────────────────
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (stored) setEvents(JSON.parse(stored));
+    } catch (e) { /* ignore parse errors */ }
+  }, []);
+
+  useEffect(() => {
+    if (events.length > 0) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(events));
+    } else {
+      localStorage.removeItem(STORAGE_KEY);
+    }
+  }, [events]);
+
+  // ── Navigation ───────────────────────────────────────────
+  const navigate = useCallback((dir) => {
+    setSelectedDay(null);
+    setShowEventForm(false);
+    setEditingEvent(null);
+    setFadeKey(k => k + 1);
+    setViewMonth((m) => {
+      let nm = m + dir;
+      if (nm > 13) { setViewYear(y => y+1); return 1; }
+      if (nm < 1) { setViewYear(y => y-1); return 13; }
+      return nm;
+    });
+  }, []);
+
+  const goToday = useCallback(() => {
+    if (!TODAY) return;
+    setViewYear(TODAY.year);
+    setViewMonth(TODAY.month <= 12 ? TODAY.month : 13);
+    setSelectedDay(null);
+    setShowYearView(false);
+    setShowEventForm(false);
+    setFadeKey(k => k + 1);
+  }, []);
+
+  const isToday = useCallback((month, day) => {
+    if (!TODAY) return false;
+    return TODAY.year === viewYear && TODAY.month === month && TODAY.day === day;
+  }, [viewYear]);
+
+  const isTodayMonth = TODAY?.year === viewYear &&
+    (TODAY?.month <= 12 ? TODAY.month : 13) === viewMonth;
+
+  // ── Event handlers ───────────────────────────────────────
+  const openEventForm = useCallback((existingEvent) => {
+    if (existingEvent) {
+      setEditingEvent(existingEvent);
+      setFormTitle(existingEvent.title);
+      setFormTime(existingEvent.time || "");
+      setFormDesc(existingEvent.description || "");
+      setFormColor(existingEvent.color || "blue");
+    } else {
+      setEditingEvent(null);
+      setFormTitle("");
+      setFormTime("");
+      setFormDesc("");
+      setFormColor("blue");
+    }
+    setShowEventForm(true);
+    setTimeout(() => titleInputRef.current?.focus(), 50);
+  }, []);
+
+  const handleSaveEvent = useCallback(() => {
+    if (!formTitle.trim() || !selectedDay) return;
+    if (editingEvent) {
+      setEvents(evts => evts.map(e =>
+        e.id === editingEvent.id
+          ? { ...e, title: formTitle.trim(), time: formTime, description: formDesc, color: formColor, updatedAt: Date.now() }
+          : e
+      ));
+    } else {
+      const newEvent = {
+        id: createEventId(),
+        cosmicYear: viewYear,
+        cosmicMonth: selectedDay.month,
+        cosmicDay: selectedDay.day,
+        title: formTitle.trim(),
+        time: formTime,
+        description: formDesc,
+        color: formColor,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      setEvents(evts => [...evts, newEvent]);
+    }
+    setShowEventForm(false);
+    setEditingEvent(null);
+    setFormTitle("");
+    setFormTime("");
+    setFormDesc("");
+    setFormColor("blue");
+  }, [formTitle, formTime, formDesc, formColor, selectedDay, viewYear, editingEvent]);
+
+  const handleDeleteEvent = useCallback((id) => {
+    setEvents(evts => evts.filter(e => e.id !== id));
+    setShowEventForm(false);
+    setEditingEvent(null);
+  }, []);
+
+  const handleYearConfirm = useCallback(() => {
+    const parsed = parseInt(yearInput, 10);
+    if (!isNaN(parsed) && parsed >= 1 && parsed <= 9999) {
+      setViewYear(parsed);
+      setSelectedDay(null);
+      setFadeKey(k => k + 1);
+    }
+    setEditingYear(false);
+  }, [yearInput]);
+
+  // ── Keyboard navigation ──────────────────────────────────
+  useEffect(() => {
+    const handler = (e) => {
+      // Don't capture if user is typing in an input
+      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+      if (e.key === "ArrowLeft") navigate(-1);
+      else if (e.key === "ArrowRight") navigate(1);
+      else if (e.key === "Escape") {
+        setSelectedDay(null); setShowEtymology(false);
+        setShowMonthPicker(false); setShowEventForm(false);
+        setEditingYear(false);
+      }
+      else if (e.key === "t" || e.key === "T") goToday();
+      else if (e.key === "y" || e.key === "Y") setShowYearView(v => !v);
+      else if (e.key === "n" || e.key === "N") {
+        if (!showYearView && selectedDay) openEventForm(null);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [navigate, goToday, showYearView, selectedDay, openEventForm]);
+
+  // Close month picker on outside click
+  useEffect(() => {
+    if (!showMonthPicker) return;
+    const handler = (e) => {
+      if (monthPickerRef.current && !monthPickerRef.current.contains(e.target)) {
+        setShowMonthPicker(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [showMonthPicker]);
+
+  // Focus year input when editing
+  useEffect(() => {
+    if (editingYear) {
+      setYearInput(String(viewYear));
+      setTimeout(() => yearInputRef.current?.select(), 50);
+    }
+  }, [editingYear, viewYear]);
+
+  // ── Computed values ──────────────────────────────────────
+  const holidayCount = isLongYear(viewYear) ? 6 : 5;
+
+  const holidayMap = useMemo(
+    () => buildMonthHolidayMap(viewYear, viewMonth),
+    [viewYear, viewMonth]
+  );
+
+  const selectedGreg = useMemo(() => {
+    if (!selectedDay) return null;
+    const total = cosmicDateToDays(viewYear, selectedDay.month, selectedDay.day);
+    const g = daysToGregorian(total);
+    const gregDayNames = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+    return { formatted: formatGregorian(g), weekday: gregDayNames[g.getUTCDay()] };
+  }, [selectedDay, viewYear]);
+
+  const selectedHolidays = useMemo(() => {
+    if (!selectedDay || selectedDay.month !== viewMonth) return null;
+    return holidayMap[selectedDay.day] || null;
+  }, [selectedDay, viewMonth, holidayMap]);
+
+  const selectedEvents = useMemo(() => {
+    if (!selectedDay) return [];
+    return getEventsForDay(events, viewYear, selectedDay.month, selectedDay.day)
+      .sort((a, b) => (a.time || "99:99").localeCompare(b.time || "99:99"));
+  }, [selectedDay, events, viewYear]);
+
+  // Events for current month (for dots)
+  const monthEvents = useMemo(() => {
+    return events.filter(e => e.cosmicYear === viewYear && e.cosmicMonth === viewMonth);
+  }, [events, viewYear, viewMonth]);
+
+  const gregYear = 1961 + viewYear;
+
+  const monthGregRange = useMemo(() => {
+    if (viewMonth <= 12) {
+      const first = daysToGregorian(cosmicDateToDays(viewYear, viewMonth, 1));
+      const last = daysToGregorian(cosmicDateToDays(viewYear, viewMonth, 30));
+      return `${formatGregShort(first)} – ${formatGregShort(last)}, ${first.getUTCFullYear()}`;
+    }
+    const first = daysToGregorian(cosmicDateToDays(viewYear, 13, 1));
+    const last = daysToGregorian(cosmicDateToDays(viewYear, 13, holidayCount));
+    return `${formatGregShort(first)} – ${formatGregShort(last)}, ${first.getUTCFullYear()}`;
+  }, [viewYear, viewMonth, holidayCount]);
+
+  const lwStart = useMemo(() => formatGregShort(daysToGregorian(cosmicDateToDays(viewYear, 13, 1))), [viewYear]);
+  const lwEnd = useMemo(() => formatGregShort(daysToGregorian(cosmicDateToDays(viewYear, 13, holidayCount))), [viewYear, holidayCount]);
+
+  const yearMonthHolidays = useMemo(() => {
+    if (!showYearView) return {};
+    const maps = {};
+    for (let m = 1; m <= 13; m++) maps[m] = buildMonthHolidayMap(viewYear, m);
+    return maps;
+  }, [showYearView, viewYear]);
+
+  // Year view event counts
+  const yearEventCounts = useMemo(() => {
+    if (!showYearView) return {};
+    const counts = {};
+    for (const e of events) {
+      if (e.cosmicYear === viewYear) {
+        const k = `${e.cosmicMonth}-${e.cosmicDay}`;
+        counts[k] = (counts[k] || 0) + 1;
+      }
+    }
+    return counts;
+  }, [showYearView, viewYear, events]);
+
+  const currentMonthName = viewMonth <= 12 ? MONTH_NAMES[viewMonth - 1] : SOLISTA_NAME;
+  const currentEtym = viewMonth <= 12 ? MONTH_ETYM[viewMonth - 1] : null;
+
+  // ── Year View ──────────────────────────────────────────────
+  if (showYearView) {
+    return (
+      <div style={rootStyle}>
+        <div style={{ maxWidth: 900, margin: "0 auto" }}>
+          <div style={topBarStyle}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <button onClick={() => setViewYear(y => y - 1)} style={chevronBtn}>&lsaquo;</button>
+              <h1 style={{ fontSize: 22, fontWeight: 700, color: "#1d1d1f", margin: 0 }}>
+                Year {viewYear}
+                <span style={{ fontWeight: 400, color: "#86868b", fontSize: 15, marginLeft: 8 }}>{gregYear}</span>
+              </h1>
+              <button onClick={() => setViewYear(y => y + 1)} style={chevronBtn}>&rsaquo;</button>
+            </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <button onClick={goToday} style={todayBtnStyle}>Today</button>
+              <button onClick={() => setShowYearView(false)} style={viewToggleStyle(false)}>Month</button>
+              <button onClick={() => {}} style={viewToggleStyle(true)}>Year</button>
+            </div>
+          </div>
+
+          {/* Solista — top of year view */}
+          <div style={{ padding: "0 16px", marginBottom: 20 }}>
+            <div style={{ cursor: "pointer" }}
+              onClick={() => { setViewMonth(13); setShowYearView(false); setSelectedDay(null); setFadeKey(k => k+1); }}>
+              <div style={{ marginBottom: 6, paddingLeft: 2 }}>
+                <div style={{
+                  fontSize: 14, fontWeight: 600,
+                  color: TODAY?.year === viewYear && TODAY?.month === 13 ? "#FF3B30" : "#1d1d1f",
+                }}>{SOLISTA_NAME}
+                  <span style={{ fontWeight: 400, color: "#86868b", fontSize: 11, marginLeft: 6 }}>
+                    solstice festival
+                  </span>
+                </div>
+                <div style={{ fontSize: 10, color: "#C7C7CC", marginTop: 1 }}>{lwStart} – {lwEnd} · {holidayCount} intercalary days</div>
+              </div>
+              <div style={{ display: "flex", gap: 6 }}>
+                {Array.from({ length: holidayCount }, (_, j) => {
+                  const day = j + 1;
+                  const isTodayCell = isToday(13, day);
+                  const solHols = yearMonthHolidays[13] || {};
+                  const hasHol = !!solHols[day];
+                  const hasEvt = !!yearEventCounts[`13-${day}`];
+                  return (
+                    <div key={day} style={{
+                      textAlign: "center", fontSize: 11, padding: "4px 8px",
+                      color: isTodayCell ? "#fff" : hasHol ? "#FF3B30" : hasEvt ? "#007AFF" : "#1d1d1f",
+                      background: isTodayCell ? "#FF3B30" : "#fff",
+                      borderRadius: isTodayCell ? 12 : 8,
+                      fontWeight: isTodayCell ? 700 : 500,
+                      boxShadow: "0 1px 3px rgba(0,0,0,0.06)",
+                    }}>
+                      <div style={{ fontSize: 8, fontWeight: 600, color: isTodayCell ? "#fff" : "#86868b", letterSpacing: 0.3, marginBottom: 2 }}>
+                        {SOLISTA_DAY_NAMES[j].slice(0, 3).toUpperCase()}
+                      </div>
+                      {day}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 24, padding: "0 16px" }}>
+            {MONTH_NAMES.map((name, i) => {
+              const m = i + 1;
+              const mHols = yearMonthHolidays[m] || {};
+              const isCurrentMonth = TODAY?.year === viewYear && TODAY?.month === m;
+              const etym = MONTH_ETYM[i];
+              return (
+                <div key={m} style={{ cursor: "pointer" }}
+                  onClick={() => { setViewMonth(m); setShowYearView(false); setSelectedDay(null); setFadeKey(k => k+1); }}>
+                  <div style={{ marginBottom: 6, paddingLeft: 2 }}>
+                    <div style={{
+                      fontSize: 13, fontWeight: 600,
+                      color: isCurrentMonth ? "#FF3B30" : "#1d1d1f",
+                    }}>{name}
+                      <span style={{ fontWeight: 400, color: "#86868b", fontSize: 10, marginLeft: 6 }}>
+                        {etym.meaning}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 9, color: "#C7C7CC", marginTop: 1 }}>{etym.dates}</div>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 1 }}>
+                    {DAY_NAMES.map((d, di) => (
+                      <div key={di} style={{
+                        textAlign: "center", fontSize: 9, color: di >= 4 ? "#C7C7CC" : "#86868b",
+                        fontWeight: 600, padding: "2px 0",
+                      }}>{d}</div>
+                    ))}
+                    {Array.from({ length: 30 }, (_, j) => {
+                      const day = j + 1;
+                      const isTodayCell = isToday(m, day);
+                      const hasHol = !!mHols[day];
+                      const hasEvt = !!yearEventCounts[`${m}-${day}`];
+                      return (
+                        <div key={day} style={{
+                          textAlign: "center", fontSize: 10, padding: "3px 0",
+                          color: isTodayCell ? "#fff" : hasHol ? "#FF3B30" : hasEvt ? "#007AFF" : "#1d1d1f",
+                          background: isTodayCell ? "#FF3B30" : "transparent",
+                          borderRadius: isTodayCell ? "50%" : 0,
+                          fontWeight: isTodayCell ? 700 : 400,
+                          lineHeight: "18px", width: "100%",
+                        }}>{day}</div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <Footer />
+        </div>
+      </div>
+    );
+  }
+
+  // ── Month View (main) ──────────────────────────────────────
+  return (
+    <div style={rootStyle}>
+      <div style={{ maxWidth: 520, margin: "0 auto" }}>
+        {/* ── Top bar ─────────────────────────── */}
+        <div style={topBarStyle}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <button onClick={() => navigate(-1)} style={chevronBtn}>&lsaquo;</button>
+            <button onClick={() => navigate(1)} style={chevronBtn}>&rsaquo;</button>
+            <div style={{ marginLeft: 4, position: "relative" }}>
+              <h1 style={{ fontSize: 22, fontWeight: 700, color: "#1d1d1f", margin: 0, lineHeight: 1.2 }}>
+                <button
+                  onClick={() => setShowMonthPicker(v => !v)}
+                  style={{
+                    background: "none", border: "none", fontSize: 22, fontWeight: 700,
+                    color: "#1d1d1f", cursor: "pointer", padding: 0, margin: 0,
+                    fontFamily: "inherit",
+                  }}
+                >
+                  {currentMonthName}
+                  <span style={{ fontSize: 12, color: "#86868b", marginLeft: 4 }}>{showMonthPicker ? "▲" : "▼"}</span>
+                </button>
+                {editingYear ? (
+                  <input
+                    ref={yearInputRef}
+                    value={yearInput}
+                    onChange={(e) => setYearInput(e.target.value)}
+                    onBlur={handleYearConfirm}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleYearConfirm();
+                      if (e.key === "Escape") setEditingYear(false);
+                    }}
+                    style={{
+                      fontWeight: 400, color: "#007AFF", fontSize: 15, marginLeft: 8,
+                      border: "none", borderBottom: "1px solid #007AFF",
+                      background: "transparent", width: 60, outline: "none",
+                      fontFamily: "inherit", textAlign: "center",
+                    }}
+                  />
+                ) : (
+                  <button
+                    onClick={() => setEditingYear(true)}
+                    style={{
+                      background: "none", border: "none", fontWeight: 400,
+                      color: "#86868b", fontSize: 15, marginLeft: 8, cursor: "pointer",
+                      padding: 0, fontFamily: "inherit",
+                    }}
+                  >Year {viewYear}</button>
+                )}
+              </h1>
+
+              {/* Month picker dropdown */}
+              {showMonthPicker && (
+                <div ref={monthPickerRef} style={{
+                  position: "absolute", top: "100%", left: 0, marginTop: 8,
+                  background: "#fff", borderRadius: 12, padding: 8,
+                  boxShadow: "0 4px 20px rgba(0,0,0,0.15), 0 0 1px rgba(0,0,0,0.1)",
+                  zIndex: 30, display: "grid", gridTemplateColumns: "repeat(4, 1fr)",
+                  gap: 4, minWidth: 240,
+                }}>
+                  {MONTH_NAMES.map((name, i) => {
+                    const m = i + 1;
+                    const isCurrent = TODAY?.year === viewYear && TODAY?.month === m;
+                    const isViewing = viewMonth === m;
+                    return (
+                      <button key={name}
+                        onClick={() => { setViewMonth(m); setShowMonthPicker(false); setSelectedDay(null); setFadeKey(k => k+1); }}
+                        style={{
+                          padding: "8px 4px", fontSize: 11, fontWeight: isViewing ? 600 : 400,
+                          background: isViewing ? "#007AFF" : "transparent",
+                          color: isViewing ? "#fff" : isCurrent ? "#FF3B30" : "#1d1d1f",
+                          border: "none", borderRadius: 6, cursor: "pointer",
+                          transition: "all 0.1s",
+                        }}
+                      >{MONTH_SHORT[i]}</button>
+                    );
+                  })}
+                  <button
+                    onClick={() => { setViewMonth(13); setShowMonthPicker(false); setSelectedDay(null); setFadeKey(k => k+1); }}
+                    style={{
+                      padding: "8px 4px", fontSize: 11,
+                      fontWeight: viewMonth === 13 ? 600 : 400,
+                      background: viewMonth === 13 ? "#007AFF" : "transparent",
+                      color: viewMonth === 13 ? "#fff" : "#1d1d1f",
+                      border: "none", borderRadius: 6, cursor: "pointer",
+                      gridColumn: "span 4", transition: "all 0.1s",
+                    }}
+                  >{MONTH_SHORT_SOLISTA}</button>
+                </div>
+              )}
+
+              <div style={{ fontSize: 11, color: "#86868b", marginTop: 2 }}>
+                {monthGregRange}
+                {currentEtym && (
+                  <button
+                    onClick={() => setShowEtymology(v => !v)}
+                    style={{
+                      background: "none", border: "none", color: "#007AFF",
+                      fontSize: 11, cursor: "pointer", marginLeft: 8, padding: 0,
+                    }}
+                  >{showEtymology ? "hide origin" : "origin ›"}</button>
+                )}
+              </div>
+              {showEtymology && currentEtym && (
+                <div style={{
+                  fontSize: 11, color: "#86868b", marginTop: 4,
+                  padding: "6px 10px", background: "#fff", borderRadius: 8,
+                  border: "1px solid #E5E5EA", lineHeight: 1.5,
+                }}>
+                  <span style={{ fontStyle: "italic", color: "#1d1d1f" }}>"{currentEtym.meaning}"</span>
+                  <span style={{ margin: "0 4px" }}>—</span>
+                  {currentEtym.roots}
+                </div>
+              )}
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexShrink: 0 }}>
+            <button onClick={goToday} style={{
+              ...todayBtnStyle,
+              background: isTodayMonth ? "transparent" : "#007AFF",
+              color: isTodayMonth ? "#007AFF" : "#fff",
+            }}>Today</button>
+            <button onClick={() => {}} style={viewToggleStyle(true)}>Month</button>
+            <button onClick={() => setShowYearView(true)} style={viewToggleStyle(false)}>Year</button>
+          </div>
+        </div>
+
+        {/* ── Calendar Grid ──────────────────── */}
+        <div key={fadeKey} style={{ animation: "fadeIn 0.15s ease" }}>
+          {viewMonth <= 12 ? (
+            <div style={{ marginBottom: 2 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", borderBottom: "1px solid #E5E5EA" }}>
+                {DAY_NAMES_MED.map((d, i) => (
+                  <div key={`${d}-${i}`} style={{
+                    textAlign: "center", fontSize: 11, fontWeight: 600,
+                    color: i >= 4 ? "#FF3B30" : "#86868b",
+                    padding: "8px 0", textTransform: "uppercase", letterSpacing: 0.5,
+                    background: i >= 4 ? "rgba(255,59,48,0.03)" : "transparent",
+                  }}>{d}</div>
+                ))}
+              </div>
+
+              {[0, 1, 2, 3, 4].map(week => (
+                <div key={week} style={{
+                  display: "grid", gridTemplateColumns: "repeat(6, 1fr)",
+                  borderBottom: week < 4 ? "1px solid #F2F2F7" : "none",
+                }}>
+                  {[0, 1, 2, 3, 4, 5].map(col => {
+                    const day = week * 6 + col + 1;
+                    const isTodayCell = isToday(viewMonth, day);
+                    const isSelected = selectedDay?.month === viewMonth && selectedDay?.day === day && !isTodayCell;
+                    const isWeekend = col >= 4;
+                    const dayHols = holidayMap[day];
+                    const dayEvts = monthEvents.filter(e => e.cosmicDay === day);
+                    const isHovered = hoveredDay === `${viewMonth}-${day}`;
+
+                    return (
+                      <button
+                        key={day}
+                        onClick={() => { setSelectedDay({ month: viewMonth, day }); setShowEventForm(false); setEditingEvent(null); }}
+                        onMouseEnter={() => setHoveredDay(`${viewMonth}-${day}`)}
+                        onMouseLeave={() => setHoveredDay(null)}
+                        style={{
+                          display: "flex", flexDirection: "column",
+                          alignItems: "center", justifyContent: "flex-start",
+                          paddingTop: 8, paddingBottom: 6,
+                          minHeight: 76,
+                          background: isSelected ? "#E8E8ED" : isHovered ? "#F5F5F7" : isWeekend ? "rgba(255,59,48,0.02)" : "transparent",
+                          border: "none",
+                          borderRight: col < 5 ? "1px solid #F2F2F7" : "none",
+                          cursor: "pointer",
+                          transition: "background 0.1s",
+                        }}
+                      >
+                        <div style={{
+                          width: 28, height: 28, borderRadius: "50%",
+                          display: "flex", alignItems: "center", justifyContent: "center",
+                          fontSize: 14,
+                          fontWeight: isTodayCell ? 600 : 400,
+                          color: isTodayCell ? "#fff" : isWeekend ? "#86868b" : "#1d1d1f",
+                          background: isTodayCell ? "#FF3B30" : "transparent",
+                          marginBottom: 3,
+                        }}>{day}</div>
+
+                        {/* Holiday dots */}
+                        {dayHols && (
+                          <div style={{ display: "flex", gap: 3, flexWrap: "wrap", justifyContent: "center" }}>
+                            {dayHols.slice(0, 3).map((h, hi) => (
+                              <span key={hi} style={{
+                                width: 5, height: 5, borderRadius: "50%",
+                                background: TYPE_COLORS[h.type] || "#FF9500",
+                              }} />
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Event dots */}
+                        {dayEvts.length > 0 && (
+                          <div style={{ display: "flex", gap: 3, flexWrap: "wrap", justifyContent: "center", marginTop: 2 }}>
+                            {dayEvts.slice(0, 2).map((evt, ei) => (
+                              <span key={ei} style={{
+                                width: 4, height: 4, borderRadius: "50%",
+                                background: EVENT_COLORS[evt.color] || EVENT_COLORS.blue,
+                              }} />
+                            ))}
+                            {dayEvts.length > 2 && (
+                              <span style={{ fontSize: 7, color: "#86868b", lineHeight: 1 }}>+{dayEvts.length - 2}</span>
+                            )}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          ) : (
+            /* ── Solista ───── */
+            <div style={{ marginBottom: 16 }}>
+              <div style={{
+                fontSize: 11, color: "#86868b", textAlign: "center",
+                marginBottom: 12, letterSpacing: 0.3,
+              }}>
+                {holidayCount} intercalary days · {lwStart} – {lwEnd} · outside the weekly cycle
+              </div>
+
+              <div style={{
+                background: "#fff", borderRadius: 12,
+                boxShadow: "0 1px 4px rgba(0,0,0,0.08), 0 0 1px rgba(0,0,0,0.05)",
+                padding: "12px 8px",
+              }}>
+                <div style={{ display: "grid", gridTemplateColumns: `repeat(${holidayCount}, 1fr)`, gap: 4 }}>
+                  {Array.from({ length: holidayCount }, (_, i) => {
+                    const day = i + 1;
+                    const isTodayCell = isToday(13, day);
+                    const isSelected = selectedDay?.month === 13 && selectedDay?.day === day;
+                    const dayHols = holidayMap[day];
+                    const dayEvts = monthEvents.filter(e => e.cosmicDay === day);
+                    const greg = daysToGregorian(cosmicDateToDays(viewYear, 13, day));
+                    return (
+                      <button key={day}
+                        onClick={() => { setSelectedDay({ month: 13, day }); setShowEventForm(false); setEditingEvent(null); }}
+                        style={{
+                          display: "flex", flexDirection: "column", alignItems: "center",
+                          padding: "10px 4px", textAlign: "center",
+                          background: isSelected ? "#F2F2F7" : "transparent",
+                          border: "none", borderRadius: 10, cursor: "pointer",
+                          transition: "background 0.1s",
+                        }}
+                      >
+                        <div style={{
+                          fontSize: 9, fontWeight: 600, color: "#86868b",
+                          marginBottom: 4, letterSpacing: 0.3,
+                        }}>{SOLISTA_DAY_NAMES[i].toUpperCase().slice(0, 3)}</div>
+                        <div style={{
+                          width: 32, height: 32, borderRadius: "50%",
+                          display: "flex", alignItems: "center", justifyContent: "center",
+                          fontSize: 15, fontWeight: isTodayCell ? 700 : 500,
+                          color: isTodayCell ? "#fff" : "#1d1d1f",
+                          background: isTodayCell ? "#FF3B30" : "transparent",
+                        }}>{day}</div>
+                        <div style={{ fontSize: 9, color: "#86868b", marginTop: 2 }}>
+                          {formatGregShort(greg)}
+                        </div>
+                        {(dayHols || dayEvts.length > 0) && (
+                          <div style={{ display: "flex", gap: 3, marginTop: 3, flexWrap: "wrap", justifyContent: "center" }}>
+                            {dayHols && dayHols.map((h, hi) => (
+                              <span key={`h${hi}`} style={{
+                                width: 5, height: 5, borderRadius: "50%",
+                                background: TYPE_COLORS[h.type] || "#FF9500",
+                              }} />
+                            ))}
+                            {dayEvts.slice(0, 2).map((evt, ei) => (
+                              <span key={`e${ei}`} style={{
+                                width: 4, height: 4, borderRadius: "50%",
+                                background: EVENT_COLORS[evt.color] || EVENT_COLORS.blue,
+                              }} />
+                            ))}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ── Selected Day Detail ─────────────── */}
+        {selectedDay && (
+          <div style={{
+            background: "#fff", borderRadius: 12,
+            boxShadow: "0 1px 4px rgba(0,0,0,0.08), 0 0 1px rgba(0,0,0,0.05)",
+            padding: "16px 20px", marginBottom: 16,
+          }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 600, color: "#86868b", letterSpacing: 0.5, textTransform: "uppercase" }}>
+                  {selectedDay.month <= 12
+                    ? FULL_DAY_NAMES[(selectedDay.day-1)%6]
+                    : "Solista Day"}
+                </div>
+                <div style={{ fontSize: 20, fontWeight: 700, color: "#1d1d1f", marginTop: 2 }}>
+                  {selectedDay.month <= 12
+                    ? `${MONTH_NAMES[selectedDay.month-1]} ${selectedDay.day}`
+                    : SOLISTA_DAY_NAMES[selectedDay.day-1]}
+                </div>
+                <div style={{ fontSize: 13, color: "#86868b", marginTop: 2 }}>
+                  {selectedGreg?.weekday}, {selectedGreg?.formatted}
+                  {selectedDay.month <= 12 && (selectedDay.day-1)%6 >= 4 &&
+                    <span style={{ color: "#FF3B30", marginLeft: 8, fontSize: 11, fontWeight: 500 }}>Weekend</span>
+                  }
+                </div>
+              </div>
+              <button onClick={() => { setSelectedDay(null); setShowEventForm(false); }} style={{
+                background: "none", border: "none", fontSize: 18, color: "#86868b",
+                cursor: "pointer", padding: "0 4px", lineHeight: 1,
+              }}>×</button>
+            </div>
+
+            {/* Holidays */}
+            {selectedHolidays && (
+              <div style={{ marginTop: 12 }}>
+                {selectedHolidays.map((h, i) => (
+                  <div key={i} style={{
+                    display: "flex", alignItems: "center", gap: 10,
+                    padding: "8px 12px", marginTop: 6,
+                    background: TYPE_BG[h.type] || "#F2F2F7",
+                    borderRadius: 8, borderLeft: `3px solid ${TYPE_COLORS[h.type]}`,
+                  }}>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: "#1d1d1f" }}>{h.name}</div>
+                      <div style={{ fontSize: 11, color: "#86868b", marginTop: 1 }}>{h.gregFull || h.gregLabel}</div>
+                    </div>
+                    <span style={{
+                      fontSize: 9, fontWeight: 600, color: TYPE_COLORS[h.type],
+                      textTransform: "uppercase", letterSpacing: 0.5,
+                    }}>{h.type}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Events */}
+            {selectedEvents.length > 0 && (
+              <div style={{ marginTop: 12, paddingTop: 12, borderTop: selectedHolidays ? "1px solid #E5E5EA" : "none" }}>
+                {selectedEvents.map((evt) => (
+                  <div key={evt.id}
+                    onClick={() => openEventForm(evt)}
+                    style={{
+                      display: "flex", alignItems: "flex-start", gap: 10,
+                      padding: "10px 12px", marginBottom: 6,
+                      background: EVENT_BG[evt.color] || EVENT_BG.blue,
+                      borderRadius: 8, borderLeft: `3px solid ${EVENT_COLORS[evt.color]}`,
+                      cursor: "pointer", transition: "background 0.1s",
+                    }}
+                  >
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: "#1d1d1f" }}>
+                        {evt.time && (
+                          <span style={{ color: "#86868b", fontSize: 11, fontWeight: 500, marginRight: 6 }}>{evt.time}</span>
+                        )}
+                        {evt.title}
+                      </div>
+                      {evt.description && (
+                        <div style={{ fontSize: 11, color: "#86868b", marginTop: 2 }}>{evt.description}</div>
+                      )}
+                    </div>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); handleDeleteEvent(evt.id); }}
+                      style={{
+                        background: "none", border: "none", color: "#C7C7CC",
+                        cursor: "pointer", padding: "0 4px", fontSize: 16, lineHeight: 1,
+                      }}
+                    >×</button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Add event button / Event form */}
+            {!showEventForm ? (
+              <button
+                onClick={() => openEventForm(null)}
+                style={{
+                  display: "flex", alignItems: "center", gap: 6,
+                  width: "100%", padding: "12px 0", marginTop: 10,
+                  background: "none", border: "none", borderTop: "1px solid #F2F2F7",
+                  cursor: "pointer", fontSize: 13, color: "#007AFF", fontWeight: 500,
+                  justifyContent: "center",
+                }}
+              >
+                + Add event
+              </button>
+            ) : (
+              <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #E5E5EA" }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: "#1d1d1f", marginBottom: 10 }}>
+                  {editingEvent ? "Edit Event" : "New Event"}
+                </div>
+                <input
+                  ref={titleInputRef}
+                  type="text"
+                  placeholder="Event title"
+                  value={formTitle}
+                  onChange={(e) => setFormTitle(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") handleSaveEvent(); }}
+                  style={{
+                    width: "100%", padding: "8px 10px", fontSize: 14,
+                    border: "1px solid #E5E5EA", borderRadius: 8, outline: "none",
+                    fontFamily: "inherit", boxSizing: "border-box",
+                    marginBottom: 8,
+                  }}
+                />
+                <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+                  <input
+                    type="text"
+                    placeholder="Time (e.g. 14:30)"
+                    value={formTime}
+                    onChange={(e) => setFormTime(e.target.value)}
+                    style={{
+                      flex: 1, padding: "6px 10px", fontSize: 12,
+                      border: "1px solid #E5E5EA", borderRadius: 8, outline: "none",
+                      fontFamily: "inherit",
+                    }}
+                  />
+                </div>
+                <textarea
+                  placeholder="Description (optional)"
+                  value={formDesc}
+                  onChange={(e) => setFormDesc(e.target.value)}
+                  rows={2}
+                  style={{
+                    width: "100%", padding: "6px 10px", fontSize: 12,
+                    border: "1px solid #E5E5EA", borderRadius: 8, outline: "none",
+                    fontFamily: "inherit", boxSizing: "border-box", resize: "vertical",
+                    marginBottom: 10,
+                  }}
+                />
+                <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
+                  {EVENT_COLOR_KEYS.map(c => (
+                    <button key={c}
+                      onClick={() => setFormColor(c)}
+                      style={{
+                        width: 24, height: 24, borderRadius: "50%",
+                        background: EVENT_COLORS[c],
+                        border: formColor === c ? "2px solid #1d1d1f" : "2px solid transparent",
+                        cursor: "pointer", transition: "border 0.1s",
+                      }}
+                    />
+                  ))}
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button onClick={handleSaveEvent} style={{
+                    flex: 1, padding: "8px 0", fontSize: 13, fontWeight: 600,
+                    background: "#007AFF", color: "#fff", border: "none",
+                    borderRadius: 8, cursor: "pointer",
+                  }}>Save</button>
+                  <button onClick={() => { setShowEventForm(false); setEditingEvent(null); }} style={{
+                    flex: 1, padding: "8px 0", fontSize: 13, fontWeight: 500,
+                    background: "#F2F2F7", color: "#1d1d1f", border: "none",
+                    borderRadius: 8, cursor: "pointer",
+                  }}>Cancel</button>
+                  {editingEvent && (
+                    <button onClick={() => handleDeleteEvent(editingEvent.id)} style={{
+                      padding: "8px 16px", fontSize: 13, fontWeight: 500,
+                      background: "#FFF0F0", color: "#FF3B30", border: "none",
+                      borderRadius: 8, cursor: "pointer",
+                    }}>Delete</button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ── Year jump ──────────────────────── */}
+        <div style={{
+          display: "flex", alignItems: "center", justifyContent: "center",
+          gap: 6, marginBottom: 20,
+        }}>
+          <YearJumpBtn label="−10" onClick={() => { setViewYear(y => y-10); setSelectedDay(null); setFadeKey(k => k+1); }} />
+          <YearJumpBtn label="−1" onClick={() => { setViewYear(y => y-1); setSelectedDay(null); setFadeKey(k => k+1); }} />
+          <span style={{ fontSize: 13, fontWeight: 600, color: "#1d1d1f", minWidth: 90, textAlign: "center" }}>
+            Year {viewYear} <span style={{ fontWeight: 400, color: "#86868b" }}>({gregYear})</span>
+          </span>
+          <YearJumpBtn label="+1" onClick={() => { setViewYear(y => y+1); setSelectedDay(null); setFadeKey(k => k+1); }} />
+          <YearJumpBtn label="+10" onClick={() => { setViewYear(y => y+10); setSelectedDay(null); setFadeKey(k => k+1); }} />
+        </div>
+
+        {/* ── Keyboard shortcuts hint ────────── */}
+        <div style={{
+          textAlign: "center", fontSize: 10, color: "#C7C7CC",
+          marginBottom: 16, letterSpacing: 0.3,
+        }}>
+          ← → months · T today · Y year view · N new event · Esc close
+        </div>
+
+        <Footer />
+      </div>
+
+      {/* CSS animation */}
+      <style>{`@keyframes fadeIn { from { opacity: 0.7; } to { opacity: 1; } }`}</style>
+    </div>
+  );
+}
+
+// ── Sub-components ───────────────────────────────────────────
+
+function Footer() {
+  return (
+    <div style={{
+      textAlign: "center", fontSize: 11, color: "#C7C7CC",
+      lineHeight: 1.8, paddingBottom: 24,
+    }}>
+      <div style={{ fontWeight: 600, color: "#86868b", letterSpacing: 0.5, marginBottom: 4 }}>
+        The Cosmic Calendar
+      </div>
+      6-day weeks · 30-day months · 12 months + {SOLISTA_NAME}<br />
+      Year 1 begins January 1, 1962 — the Cosmic Era
+      <div style={{ marginTop: 8, fontSize: 12, fontWeight: 600, color: "#86868b", letterSpacing: 0.3 }}>
+        52 Mondays eliminated. 8 weekends added.
+      </div>
+    </div>
+  );
+}
+
+function YearJumpBtn({ label, onClick }) {
+  return (
+    <button onClick={onClick} style={{
+      background: "#F2F2F7", border: "none",
+      color: "#007AFF", fontSize: 12, fontWeight: 500,
+      padding: "5px 14px", borderRadius: 6, cursor: "pointer",
+      transition: "background 0.1s",
+    }}>{label}</button>
+  );
+}
+
+// ── Shared styles ────────────────────────────────────────────
+
+const rootStyle = {
+  minHeight: "100vh",
+  background: "#F2F2F7",
+  fontFamily: "-apple-system, 'SF Pro Text', 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif",
+  padding: "0 16px",
+  boxSizing: "border-box",
+  WebkitFontSmoothing: "antialiased",
+};
+
+const topBarStyle = {
+  display: "flex",
+  alignItems: "flex-start",
+  justifyContent: "space-between",
+  padding: "16px 0 12px",
+  position: "sticky",
+  top: 0,
+  background: "rgba(242,242,247,0.92)",
+  backdropFilter: "blur(20px)",
+  WebkitBackdropFilter: "blur(20px)",
+  zIndex: 10,
+  borderBottom: "1px solid #E5E5EA",
+  marginBottom: 0,
+};
+
+const chevronBtn = {
+  background: "none",
+  border: "none",
+  fontSize: 24,
+  color: "#007AFF",
+  cursor: "pointer",
+  padding: "0 4px",
+  fontWeight: 300,
+  lineHeight: 1,
+};
+
+const todayBtnStyle = {
+  border: "1px solid #007AFF",
+  fontSize: 12,
+  fontWeight: 500,
+  padding: "4px 14px",
+  borderRadius: 6,
+  cursor: "pointer",
+  transition: "all 0.15s",
+};
+
+function viewToggleStyle(active) {
+  return {
+    background: active ? "#007AFF" : "#E5E5EA",
+    border: "none",
+    color: active ? "#fff" : "#1d1d1f",
+    fontSize: 12,
+    fontWeight: 500,
+    padding: "4px 12px",
+    borderRadius: 6,
+    cursor: "pointer",
+    transition: "all 0.15s",
+  };
+}
+
+
+    ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(CosmicCalendar));
+  </script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js").catch(function(){});
+    }
+    var deferredPrompt;
+    var banner = document.getElementById("install-banner");
+    var dismissBtn = document.getElementById("install-dismiss");
+    window.addEventListener("beforeinstallprompt", function(e) {
+      e.preventDefault();
+      deferredPrompt = e;
+      banner.style.display = "block";
+    });
+    banner.addEventListener("click", function(e) {
+      if (e.target === dismissBtn) { banner.style.display = "none"; return; }
+      if (deferredPrompt) {
+        deferredPrompt.prompt();
+        deferredPrompt.userChoice.then(function() {
+          banner.style.display = "none";
+          deferredPrompt = null;
+        });
+      }
+    });
+    window.addEventListener("appinstalled", function() { banner.style.display = "none"; });
+  </script>
+</body>
+</html>
